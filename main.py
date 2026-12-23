@@ -9,6 +9,17 @@ STATUS_ALREADY_INACTIVE = "already_inactive"
 STATUS_VERIFICATION_FAILED = "verification_failed"
 STATUS_ERROR = "error"
 
+VALID_PROCESS_STATUSES = {
+    STATUS_DISABLED,
+    STATUS_SKIPPED,
+    STATUS_NOT_FOUND,
+    STATUS_INVALID_RECORD,
+    STATUS_INVALID_STATUS,
+    STATUS_ALREADY_INACTIVE,
+    STATUS_VERIFICATION_FAILED,
+    STATUS_ERROR,
+}
+
 
 ticket = {
     "ticket_id": "sim-ticket-001",
@@ -57,13 +68,14 @@ def validate_ticket(ticket):
     return ticket_is_valid
 
 
-def create_action_plan(ticket_is_valid):
-    required_system = ["application", "directory", "communications", "physical access"]
-
+def create_action_plan(ticket_is_valid, systems):
     if ticket_is_valid:
         print("\nSIMULATED ACTION PLAN - no actual changes will be made")
-        for system in required_system:
-            print("Pending Review:", system)
+        for system, process_function in systems.items():
+            if process_function is None:
+                print("Pending Implementation:", system)
+            else:
+                print("Ready for processing:", system)
     else:
         print("Cannot create action plan. Must review ticket.")
 
@@ -110,14 +122,14 @@ def process_directory_account(ticket, ticket_is_valid):
         account = find_fake_directory_account(ticket["user_id"])
         if account is None:
             print("STOP: No matching fictional directory account.")
-            return "STATUS_NOT_FOUND"
+            return STATUS_NOT_FOUND
         if not isinstance(account, dict):
             print("STOP: Invalid directory account record.")
-            return "STATUS_INVALID_RECORD"
+            return STATUS_INVALID_RECORD
         else:
             if not isinstance(account.get("active"), bool):
                 print("STOP: Invalid or missing directory account Status.")
-                return "STATUS_INVALID_STATUS"
+                return STATUS_INVALID_STATUS
             print("\nFictional directory account found:")
             print("Name:", account.get("display_name", "Unknown"))
             print("Active:", account["active"])
@@ -129,63 +141,76 @@ def process_directory_account(ticket, ticket_is_valid):
 
                 if verify_fake_directory_account_disabled(ticket["user_id"]):
                     print("VERIFIED: Fictional directory account is successfully verified.")
-                    return "STATUS_DISABLED"
+                    return STATUS_DISABLED
                 else:
                     print("Error: Unable to verify account disabling.")
-                    return "STATUS_VERIFICATION_FAILED"
+                    return STATUS_VERIFICATION_FAILED
 
             else:
                 print("Fictional directory account is already inactive.")
-                return "STATUS_ALREADY_INACTIVE"
-    return "STATUS_SKIPPED"
+                return STATUS_ALREADY_INACTIVE
+    return STATUS_SKIPPED
 
 
 def process_application_account(ticket, ticket_is_valid):
     if not ticket_is_valid:
-        return "STATUS_SKIPPED"
+        return STATUS_SKIPPED
     account = find_fake_application_account(ticket["user_id"])
     if account is None:
         print("No matching fictional application account.")
-        return "STATUS_NOT_FOUND"
+        return STATUS_NOT_FOUND
     if not isinstance(account, dict):
         print("STOP: Invalid application account record.")
-        return "STATUS_INVALID_RECORD"
+        return STATUS_INVALID_RECORD
     if not isinstance(account.get("active"), bool):
         print("STOP: Invalid or missing application account status.")
-        return "STATUS_INVALID_STATUS"
+        return STATUS_INVALID_STATUS
     if account["active"] is False:
         print("Fictional application account is already inactive.")
-        return "STATUS_ALREADY_INACTIVE"
+        return STATUS_ALREADY_INACTIVE
     print("Disabling Fictional application account...")
     account = disable_fake_application_account(account)
     print("Active after disabling:", account["active"])
     if verify_fake_application_account_disabled(ticket["user_id"]):
         print("Verified: Fictional application account is successfully disabled.")
-        return "STATUS_DISABLED"
+        return STATUS_DISABLED
 
     print("Error: Unable to verify account disabling.")
-    return "STATUS_VERIFICATION_FAILED"
+    return STATUS_VERIFICATION_FAILED
 
 
 def display_termination_summary(results):
     print("\n--- Termination Summary ---")
     for system, result in results.items():
-        print(f'{system}: {result["status"]}')
+        print(f'{system}: {result["status"]}'
+              f' (Verification: {result["verification_status"]})')
 
 
 def execute_system(system, process_function, ticket, ticket_is_valid):
     if not ticket_is_valid:
         return {
-            'status': STATUS_SKIPPED,
-            'exception_type': None,
-            'exception_message': None,
-        }
-    
-    try:
-        return {
-            "status": process_function(ticket, ticket_is_valid),
+            "status": STATUS_SKIPPED,
             "exception_type": None,
             "exception_message": None,
+            'verification_status': 'not_checked',
+        }
+
+    try:
+        status = process_function(ticket, ticket_is_valid)
+        if not isinstance(status, str) or status not in VALID_PROCESS_STATUSES:
+            raise ValueError(f"Invalid process status returned: {status}")
+        if status in {STATUS_DISABLED, STATUS_ALREADY_INACTIVE}:
+            verification_status = "verified_inactive"
+        elif status == STATUS_VERIFICATION_FAILED:
+            verification_status = "failed"
+        else:
+            verification_status = "not_checked"
+
+        return {
+            "status": status,
+            "exception_type": None,
+            "exception_message": None,
+            "verification_status": verification_status,
         }
     except Exception as error:
         print(f"Error: {system} processing failed:", type(error).__name__, error)
@@ -193,6 +218,7 @@ def execute_system(system, process_function, ticket, ticket_is_valid):
             "status": STATUS_ERROR,
             "exception_type": type(error).__name__,
             "exception_message": str(error),
+            "verification_status": "unknown",
         }
 
 
@@ -208,15 +234,21 @@ def main():
         print("User ID:", ticket["user_id"])
         print("Supervisor:", ticket["supervisor"])
         print("Department:", ticket["department"])
-    create_action_plan(ticket_is_valid)
 
     systems = {
         "directory": process_directory_account,
         "application": process_application_account,
+        "communications": None,
+        "physical access": None,
     }
+
+    create_action_plan(ticket_is_valid, systems)
 
     results = {}
     for system, process_function in systems.items():
+        if process_function is None:
+            continue
+
         results[system] = execute_system(
             system, process_function, ticket, ticket_is_valid
         )
